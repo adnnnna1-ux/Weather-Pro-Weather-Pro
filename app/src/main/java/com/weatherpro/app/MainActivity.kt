@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.launch
 import kotlin.math.*
 
@@ -46,13 +48,40 @@ class MainActivity : ComponentActivity() {
     val client = remember { LocationServices.getFusedLocationProviderClient(activity) }
     val scope = rememberCoroutineScope()
     fun refresh() {
-        val granted = ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (!granted) { status = "يرجى السماح بالوصول إلى الموقع"; return }
+        val fine = ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) { status = "يرجى السماح بصلاحية الموقع"; return }
         loading = true
-        try { client.lastLocation.addOnSuccessListener { loc ->
-            if (loc == null) { loading = false; status = "تعذر تحديد الموقع؛ شغّل GPS وحاول مجدداً" }
-            else scope.launch { try { current = api.current(loc.latitude, loc.longitude); hourly = api.hourly(loc.latitude, loc.longitude); daily = api.daily(loc.latitude, loc.longitude); status = "تم التحديث من Google Weather" } catch (e: Exception) { status = e.message ?: "تعذر جلب البيانات" }; loading = false }
-        }.addOnFailureListener { loading = false; status = it.message ?: "خطأ بالموقع" } } catch (_: SecurityException) { loading = false; status = "تحقق من صلاحية الموقع" }
+        status = if (fine) "جارٍ تحديد موقعك بدقة عالية…" else "الموقع التقريبي مفعّل؛ اختر الموقع الدقيق من إعدادات الصلاحيات"
+        try {
+            val token = CancellationTokenSource()
+            client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, token.token)
+                .addOnSuccessListener { loc ->
+                    if (loc == null) {
+                        loading = false
+                        status = "لم يصل GPS إلى موقع حديث. فعّل الموقع الدقيق وجرّب بالخارج أو قرب نافذة."
+                    } else {
+                        scope.launch {
+                            try {
+                                current = api.current(loc.latitude, loc.longitude)
+                                hourly = api.hourly(loc.latitude, loc.longitude)
+                                daily = api.daily(loc.latitude, loc.longitude)
+                                val accuracy = loc.accuracy.toInt()
+                                status = "تم تحديد الموقع بدقة تقريبية ±${accuracy} متر"
+                            } catch (e: Exception) {
+                                status = e.message ?: "تعذر جلب بيانات الطقس"
+                            } finally { loading = false }
+                        }
+                    }
+                }
+                .addOnFailureListener {
+                    loading = false
+                    status = it.message ?: "تعذر الحصول على موقع GPS"
+                }
+        } catch (_: SecurityException) {
+            loading = false
+            status = "تحقق من صلاحيات الموقع الدقيق"
+        }
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { if (it.values.any { ok -> ok }) refresh() else status = "لم تمنح صلاحية الموقع" }
     val mode = current?.let { sky(it.type, it.daytime) } ?: Sky.SUN
