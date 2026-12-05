@@ -11,7 +11,8 @@ val localPropertiesFile = rootProject.file("local.properties")
 if (localPropertiesFile.exists()) {
     localPropertiesFile.inputStream().use { localProperties.load(it) }
 }
-val weatherKey = localProperties.getProperty("weatherApiKey", "")
+val weatherKey = providers.gradleProperty("weatherApiKey").orNull
+    ?: localProperties.getProperty("weatherApiKey", "")
 
 android {
     namespace = "com.weatherpro.app"
