@@ -1,0 +1,3 @@
+# انسخ هذا الملف إلى local.properties وأضف مفتاح Google Weather API
+weatherApiKey=PUT_YOUR_GOOGLE_WEATHER_API_KEY_HERE
+# لا ترفع local.properties إلى GitHub
