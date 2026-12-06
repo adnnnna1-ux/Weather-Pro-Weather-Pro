@@ -44,7 +44,7 @@ class MainActivity : ComponentActivity() {
     var daily by remember { mutableStateOf(emptyList<DayForecast>()) }
     var status by remember { mutableStateOf("اضغط تحديث الطقس للسماح بتحديد موقعك") }
     var loading by remember { mutableStateOf(false) }
-    val api = remember { WeatherApi(BuildConfig.WEATHER_API_KEY) }
+    val api = remember { WeatherApi() }
     val client = remember { LocationServices.getFusedLocationProviderClient(activity) }
     val scope = rememberCoroutineScope()
     fun refresh() {
@@ -100,7 +100,7 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.height(22.dp)); Panel { Text("توقعات الساعات",color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold); Spacer(Modifier.height(12.dp)); LazyRow(horizontalArrangement=Arrangement.spacedBy(18.dp)) { items(hourly.take(12)) { h -> Column(horizontalAlignment=Alignment.CenterHorizontally) { Text(h.time,color=Color.White.copy(0.8f),fontSize=11.sp); Text(glyph(h.type),fontSize=23.sp); Text("${h.temp}°",color=Color.White); Text("${h.rain}%",color=Color(0xFF9BD8FF),fontSize=11.sp) } } } }
                 Spacer(Modifier.height(12.dp)); Panel { Text("توقعات الأيام",color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold); daily.take(7).forEach { d -> Row(Modifier.fillMaxWidth().padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically) { Text("${d.rain}%",color=Color(0xFF9BD8FF),modifier=Modifier.weight(1f)); Text("${d.low}° / ${d.high}°",color=Color.White,modifier=Modifier.weight(1.4f)); Text(glyph(d.type),fontSize=20.sp,modifier=Modifier.weight(0.6f)); Text(d.date,color=Color.White,modifier=Modifier.weight(1.2f)) }; HorizontalDivider(color=Color.White.copy(0.12f)) } }
                 Spacer(Modifier.height(12.dp)); Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { Metric("الرطوبة","${current?.humidity ?: "--"}%",Modifier.weight(1f)); Metric("الرياح","${current?.windKph ?: "--"} كم/س",Modifier.weight(1f)); Metric("UV","${current?.uv ?: "--"}",Modifier.weight(1f)) }
-                Spacer(Modifier.height(8.dp)); Text("المصدر: Google Weather API",color=Color.White.copy(0.5f),fontSize=10.sp)
+                Spacer(Modifier.height(8.dp)); Text("المصدر: Open-Meteo",color=Color.White.copy(0.5f),fontSize=10.sp)
             }
         }
     }
