@@ -185,7 +185,7 @@ fun WeatherScreen(activity: ComponentActivity) {
         else -> "SUN"
     }
     val photo = when (state) {
-        "RAIN", "STORM" -> "https://images.unsplash.com/photo-1519692933481-e162a57d6721?auto=format&fit=crop&w=1400&q=90"
+        "RAIN", "STORM" -> "https://images.unsplash.com/photo-1519692933481-e162a57d6721?auto=format&fit=crop&w=3840&q=95"
         "CLOUD" -> "https://images.unsplash.com/photo-1499346030926-9a72daac6c63?auto=format&fit=crop&w=1400&q=90"
         "NIGHT" -> "https://images.unsplash.com/photo-1475274047050-1d0c0975c63e?auto=format&fit=crop&w=1400&q=90"
         else -> "https://images.unsplash.com/photo-1470252649378-9c29740c9fa8?auto=format&fit=crop&w=1400&q=90"
@@ -298,54 +298,102 @@ private fun weatherGlyph(type: String, day: Boolean): String = when {
 
 @Composable
 private fun WeatherAtmosphere(state: String, modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "weather-atmosphere")
+    val transition = rememberInfiniteTransition(label = "cinematic-weather")
     val drift by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(5200, easing = FastOutSlowInEasing), RepeatMode.Restart),
-        label = "particle-drift"
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(18000, easing = androidx.compose.animation.core.LinearEasing), RepeatMode.Restart),
+        label = "sky-drift"
     )
-    val pulse by transition.animateFloat(
-        initialValue = 0.82f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2400), RepeatMode.Reverse),
-        label = "sun-pulse"
+    val shimmer by transition.animateFloat(
+        initialValue = 0.25f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1900), RepeatMode.Reverse),
+        label = "light-shimmer"
+    )
+    val flash by transition.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(7200, easing = androidx.compose.animation.core.LinearEasing), RepeatMode.Restart),
+        label = "storm-cycle"
     )
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
+        val cloudTop = h * 0.12f
+
+        fun cloud(cx: Float, cy: Float, scale: Float, alpha: Float, shade: Color) {
+            drawCircle(shade.copy(alpha = alpha * 0.72f), 43f * scale, Offset(cx, cy + 13f * scale))
+            drawCircle(shade.copy(alpha = alpha), 34f * scale, Offset(cx - 30f * scale, cy + 8f * scale))
+            drawCircle(shade.copy(alpha = alpha), 43f * scale, Offset(cx + 2f * scale, cy - 10f * scale))
+            drawCircle(shade.copy(alpha = alpha * 0.92f), 31f * scale, Offset(cx + 35f * scale, cy + 8f * scale))
+        }
+
         when (state) {
             "SUN" -> {
                 val center = Offset(w * 0.78f, h * 0.27f)
-                drawCircle(Color(0x22FFF0B0), radius = 118f * pulse, center = center)
-                drawCircle(Color(0x18FFF4C8), radius = 82f * pulse, center = center)
+                val radius = 55f + shimmer * 5f
+                drawCircle(Color(0x18FFF0B0), radius = 150f + shimmer * 18f, center = center)
+                drawCircle(Color(0x28FFF2C0), radius = 105f + shimmer * 10f, center = center)
+                for (i in 0 until 16) {
+                    val a = i * (Math.PI / 8.0) + drift * 0.45
+                    val inner = radius + 18f
+                    val outer = radius + 45f + shimmer * 12f
+                    val sx = center.x + kotlin.math.cos(a).toFloat() * inner
+                    val sy = center.y + kotlin.math.sin(a).toFloat() * inner
+                    val ex = center.x + kotlin.math.cos(a).toFloat() * outer
+                    val ey = center.y + kotlin.math.sin(a).toFloat() * outer
+                    drawLine(Color(0x55FFF0B5), Offset(sx, sy), Offset(ex, ey), 3f, StrokeCap.Round)
+                }
+                drawCircle(Color(0xFFFFE7A0), radius = radius, center = center)
+                drawCircle(Color(0x44FFFFFF), radius = radius * 0.72f, center = Offset(center.x - 12f, center.y - 13f))
+                cloud((w * 0.18f + drift * w * 0.22f) % (w + 180f) - 90f, h * 0.34f, 0.72f, 0.24f, Color.White)
             }
             "NIGHT" -> {
-                for (i in 0..42) {
-                    val x = ((i * 83f) % w)
-                    val y = ((i * 137f) % (h * 0.58f))
-                    drawCircle(Color.White.copy(alpha = 0.18f + ((i % 4) * 0.07f)), radius = if (i % 5 == 0) 2.2f else 1.2f, center = Offset(x, y))
+                for (i in 0..70) {
+                    val x = (i * 83f + (i % 3) * 17f) % w
+                    val y = (i * 137f) % (h * 0.64f)
+                    val twinkle = 0.22f + ((i % 5) * 0.09f) * shimmer
+                    drawCircle(Color.White.copy(alpha = twinkle), radius = if (i % 7 == 0) 2.6f else 1.35f, center = Offset(x, y))
                 }
-                drawCircle(Color(0x22DDEBFF), radius = 62f * pulse, center = Offset(w * 0.78f, h * 0.22f))
+                val moon = Offset(w * 0.78f, h * 0.22f)
+                drawCircle(Color(0x22C6DFFF), radius = 88f, center = moon)
+                drawCircle(Color(0xFFFFF2D1), radius = 39f, center = moon)
+                drawCircle(Color(0xFF14243D), radius = 35f, center = Offset(moon.x + 18f, moon.y - 12f))
+                cloud((w * 0.1f + drift * w * 0.18f) % (w + 220f) - 110f, h * 0.39f, 0.82f, 0.17f, Color(0xFFB8C7DA))
+            }
+            "CLOUD" -> {
+                cloud((w * 0.12f + drift * w * 0.34f) % (w + 260f) - 130f, cloudTop + 42f, 1.15f, 0.34f, Color(0xFFE5EDF6))
+                cloud((w * 0.72f - drift * w * 0.22f + w) % (w + 260f) - 130f, cloudTop + 105f, 1.48f, 0.28f, Color(0xFFD4E0ED))
+                cloud((w * 0.35f + drift * w * 0.16f) % (w + 260f) - 130f, h * 0.42f, 0.95f, 0.19f, Color(0xFFBAC9D9))
+                drawRect(Color.White.copy(alpha = 0.025f + shimmer * 0.018f))
             }
             "RAIN", "STORM" -> {
-                val count = if (state == "STORM") 105 else 72
+                cloud((w * 0.1f + drift * w * 0.25f) % (w + 280f) - 140f, cloudTop + 40f, 1.55f, 0.36f, Color(0xFF53677D))
+                cloud((w * 0.7f - drift * w * 0.19f + w) % (w + 280f) - 140f, cloudTop + 95f, 1.8f, 0.31f, Color(0xFF40546B))
+                cloud((w * 0.42f + drift * w * 0.12f) % (w + 280f) - 140f, h * 0.38f, 1.15f, 0.2f, Color(0xFF6D8195))
+                val count = if (state == "STORM") 155 else 105
                 for (i in 0 until count) {
-                    val x = ((i * 47f + drift * 90f) % (w + 40f)) - 20f
-                    val y = ((i * 91f + drift * h * 0.8f) % (h + 80f)) - 40f
+                    val x = ((i * 47f + drift * 210f) % (w + 60f)) - 30f
+                    val y = ((i * 91f + drift * h * 1.8f) % (h + 100f)) - 50f
+                    val length = if (i % 4 == 0) 34f else 23f
                     drawLine(
-                        color = Color(0x66C9E9FF),
-                        start = Offset(x, y),
-                        end = Offset(x - 7f, y + 24f),
-                        strokeWidth = if (state == "STORM") 1.7f else 1.2f,
+                        color = Color(0x99D7EEFF).copy(alpha = if (state == "STORM") 0.72f else 0.5f),
+                        start = Offset(x, y), end = Offset(x - 10f, y + length),
+                        strokeWidth = if (i % 4 == 0) 1.8f else 1.15f,
                         cap = StrokeCap.Round
                     )
                 }
-                if (state == "STORM" && drift > 0.94f) drawRect(Color(0x22DCEEFF))
-            }
-            "CLOUD" -> {
-                val glow = 0.035f + pulse * 0.025f
-                drawRect(Color.White.copy(alpha = glow))
+                if (state == "STORM" && (flash > 0.965f || flash in 0.978f..0.984f)) {
+                    drawRect(Color.White.copy(alpha = if (flash > 0.978f) 0.28f else 0.14f))
+                    val boltX = w * 0.72f
+                    val boltY = h * 0.22f
+                    val bolt = listOf(
+                        Offset(boltX, boltY), Offset(boltX - 24f, boltY + 62f),
+                        Offset(boltX + 3f, boltY + 62f), Offset(boltX - 39f, boltY + 145f)
+                    )
+                    for (i in 0 until bolt.lastIndex) {
+                        drawLine(Color(0xFFFFF6D8), bolt[i], bolt[i + 1], 5f, StrokeCap.Round)
+                        drawLine(Color(0xAA9EDCFF), bolt[i], bolt[i + 1], 13f, StrokeCap.Round)
+                    }
+                }
             }
         }
     }
