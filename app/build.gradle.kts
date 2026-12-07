@@ -8,11 +8,8 @@ plugins {
 
 val localProperties = Properties()
 val localPropertiesFile = rootProject.file("local.properties")
-if (localPropertiesFile.exists()) {
-    localPropertiesFile.inputStream().use { localProperties.load(it) }
-}
-val weatherKey = providers.gradleProperty("weatherApiKey").orNull
-    ?: localProperties.getProperty("weatherApiKey", "")
+if (localPropertiesFile.exists()) localPropertiesFile.inputStream().use { localProperties.load(it) }
+val weatherKey = providers.gradleProperty("weatherApiKey").orNull ?: localProperties.getProperty("weatherApiKey", "")
 
 android {
     namespace = "com.weatherpro.app"
@@ -21,8 +18,8 @@ android {
         applicationId = "com.weatherpro.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
         buildConfigField("String", "WEATHER_API_KEY", "\"$weatherKey\"")
     }
     buildFeatures { compose = true; buildConfig = true }
@@ -41,4 +38,5 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("io.coil-kt:coil-compose:2.7.0")
 }

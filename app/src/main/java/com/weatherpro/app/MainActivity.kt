@@ -2,123 +2,286 @@ package com.weatherpro.app
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.location.Geocoder
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import coil.compose.AsyncImage
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
-import kotlin.math.*
-
-enum class Sky { SUN, CLOUD, RAIN, STORM, NIGHT }
-fun sky(type: String, day: Boolean) = when { !day -> Sky.NIGHT; "THUNDER" in type -> Sky.STORM; "RAIN" in type || "SHOWER" in type || "DRIZZLE" in type -> Sky.RAIN; "CLOUD" in type || "OVERCAST" in type || "FOG" in type -> Sky.CLOUD; else -> Sky.SUN }
-fun glyph(type: String) = when { "THUNDER" in type -> "⛈"; "RAIN" in type || "SHOWER" in type -> "🌧"; "CLOUD" in type || "OVERCAST" in type -> "☁️"; "SNOW" in type -> "❄️"; else -> "☀️" }
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent { WeatherScreen(this) } }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { WeatherScreen(this) }
+    }
 }
 
-@Composable fun WeatherScreen(activity: ComponentActivity) {
+@Composable
+fun WeatherScreen(activity: ComponentActivity) {
+    val prefs = remember { activity.getSharedPreferences("weather_cache", 0) }
+    val api = remember { WeatherApi() }
+    val locationClient = remember { LocationServices.getFusedLocationProviderClient(activity) }
+    val scope = rememberCoroutineScope()
     var current by remember { mutableStateOf<CurrentWeather?>(null) }
     var hourly by remember { mutableStateOf(emptyList<HourForecast>()) }
     var daily by remember { mutableStateOf(emptyList<DayForecast>()) }
-    var status by remember { mutableStateOf("اضغط تحديث الطقس للسماح بتحديد موقعك") }
+    var city by remember { mutableStateOf(prefs.getString("city", "موقعي الحالي") ?: "موقعي الحالي") }
+    var status by remember { mutableStateOf("جارٍ استعادة البيانات المحفوظة") }
     var loading by remember { mutableStateOf(false) }
-    val api = remember { WeatherApi() }
-    val client = remember { LocationServices.getFusedLocationProviderClient(activity) }
-    val scope = rememberCoroutineScope()
-    fun refresh() {
-        val fine = ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val coarse = ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (!fine && !coarse) { status = "يرجى السماح بصلاحية الموقع"; return }
-        loading = true
-        status = if (fine) "جارٍ تحديد موقعك بدقة عالية…" else "الموقع التقريبي مفعّل؛ اختر الموقع الدقيق من إعدادات الصلاحيات"
+    var updated by remember { mutableStateOf(prefs.getString("updated", "—") ?: "—") }
+
+    fun restoreCache() {
         try {
-            val token = CancellationTokenSource()
-            client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, token.token)
-                .addOnSuccessListener { loc ->
-                    if (loc == null) {
-                        loading = false
-                        status = "لم يصل GPS إلى موقع حديث. فعّل الموقع الدقيق وجرّب بالخارج أو قرب نافذة."
-                    } else {
-                        scope.launch {
-                            try {
-                                current = api.current(loc.latitude, loc.longitude)
-                                hourly = api.hourly(loc.latitude, loc.longitude)
-                                daily = api.daily(loc.latitude, loc.longitude)
-                                val accuracy = loc.accuracy.toInt()
-                                status = "تم تحديد الموقع بدقة تقريبية ±${accuracy} متر"
-                            } catch (e: Exception) {
-                                status = e.message ?: "تعذر جلب بيانات الطقس"
-                            } finally { loading = false }
+            val j = JSONObject(prefs.getString("weather", null) ?: return)
+            current = CurrentWeather(j.getInt("temp"), j.getInt("feels"), j.getInt("humidity"), j.getInt("wind"),
+                j.getInt("uv"), j.getString("description"), j.getString("type"), j.getBoolean("day"), j.getInt("rain"))
+            val h = j.getJSONArray("hours")
+            hourly = (0 until h.length()).map { i -> h.getJSONObject(i).let { HourForecast(it.getString("time"), it.getInt("temp"), it.getInt("rain"), it.getString("type")) } }
+            val d = j.getJSONArray("days")
+            daily = (0 until d.length()).map { i -> d.getJSONObject(i).let { DayForecast(it.getString("date"), it.getInt("high"), it.getInt("low"), it.getInt("rain"), it.getString("type")) } }
+            status = "آخر بيانات محفوظة"
+        } catch (_: Exception) { status = "بانتظار تحديث الطقس" }
+    }
+
+    fun fetchWeather(lat: Double, lon: Double, place: String) {
+        scope.launch {
+            try {
+                val triple = kotlinx.coroutines.coroutineScope {
+                    val c = async { api.current(lat, lon) }
+                    val h = async { api.hourly(lat, lon) }
+                    val d = async { api.daily(lat, lon) }
+                    Triple(c.await(), h.await(), d.await())
+                }
+                current = triple.first
+                hourly = triple.second
+                daily = triple.third
+                city = place
+                updated = java.text.SimpleDateFormat("HH:mm", Locale("ar")).format(java.util.Date())
+                status = "آخر تحديث: " + updated
+                val hours = JSONArray()
+                hourly.forEach { hours.put(JSONObject().put("time", it.time).put("temp", it.temp).put("rain", it.rain).put("type", it.type)) }
+                val days = JSONArray()
+                daily.forEach { days.put(JSONObject().put("date", it.date).put("high", it.high).put("low", it.low).put("rain", it.rain).put("type", it.type)) }
+                val c = current!!
+                val saved = JSONObject().put("temp", c.temp).put("feels", c.feels).put("humidity", c.humidity).put("wind", c.windKph)
+                    .put("uv", c.uv).put("description", c.description).put("type", c.type).put("day", c.daytime).put("rain", c.rainChance)
+                    .put("hours", hours).put("days", days)
+                prefs.edit().putString("weather", saved.toString()).putFloat("lat", lat.toFloat()).putFloat("lon", lon.toFloat())
+                    .putString("city", place).putString("updated", updated).apply()
+            } catch (e: Exception) {
+                status = if (current == null) (e.message ?: "تعذر جلب الطقس") else "انقطع الاتصال؛ نعرض البيانات المحفوظة"
+            } finally { loading = false }
+        }
+    }
+
+    fun acceptLocation(loc: android.location.Location) {
+        loading = true
+        scope.launch {
+            val place = withContext(Dispatchers.IO) {
+                try {
+                    @Suppress("DEPRECATION")
+                    Geocoder(activity, Locale("ar")).getFromLocation(loc.latitude, loc.longitude, 1)?.firstOrNull()?.locality
+                } catch (_: Exception) { null }
+            } ?: "موقعي الحالي"
+            prefs.edit().putFloat("lat", loc.latitude.toFloat()).putFloat("lon", loc.longitude.toFloat()).putString("city", place).apply()
+            fetchWeather(loc.latitude, loc.longitude, place)
+        }
+    }
+
+    fun refreshLocation() {
+        val permitted = ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!permitted) { status = "اسمح بالوصول إلى الموقع أولاً"; return }
+        loading = true
+        status = "جارٍ تحديد الموقع…"
+        try {
+            locationClient.lastLocation.addOnSuccessListener { last ->
+                if (last != null) acceptLocation(last)
+                else {
+                    val token = CancellationTokenSource()
+                    locationClient.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, token.token)
+                        .addOnSuccessListener { fresh ->
+                            if (fresh != null) acceptLocation(fresh)
+                            else {
+                                loading = false
+                                status = "تعذر تحديد الموقع؛ نستخدم آخر موقع محفوظ"
+                                val lat = prefs.getFloat("lat", Float.NaN)
+                                val lon = prefs.getFloat("lon", Float.NaN)
+                                if (!lat.isNaN() && !lon.isNaN()) fetchWeather(lat.toDouble(), lon.toDouble(), city)
+                            }
+                        }.addOnFailureListener {
+                            loading = false
+                            status = "تعذر تحديد الموقع؛ نستخدم آخر موقع محفوظ"
+                            val lat = prefs.getFloat("lat", Float.NaN)
+                            val lon = prefs.getFloat("lon", Float.NaN)
+                            if (!lat.isNaN() && !lon.isNaN()) fetchWeather(lat.toDouble(), lon.toDouble(), city)
+                        }
+                }
+            }.addOnFailureListener {
+                loading = false
+                val lat = prefs.getFloat("lat", Float.NaN)
+                val lon = prefs.getFloat("lon", Float.NaN)
+                if (!lat.isNaN() && !lon.isNaN()) fetchWeather(lat.toDouble(), lon.toDouble(), city)
+                else status = "فعّل GPS وحاول مجدداً"
+            }
+        } catch (_: SecurityException) { loading = false; status = "تحقق من صلاحية الموقع" }
+    }
+
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (it.values.any { ok -> ok }) refreshLocation() else status = "لم تمنح صلاحية الموقع؛ البيانات القديمة محفوظة"
+    }
+    LaunchedEffect(Unit) {
+        restoreCache()
+        val allowed = ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (allowed) refreshLocation()
+        else if (prefs.getString("weather", null) == null) permission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+    }
+
+    val state = when {
+        current == null -> "SUN"
+        !current!!.daytime -> "NIGHT"
+        current!!.type == "THUNDER" -> "STORM"
+        current!!.type == "RAIN" -> "RAIN"
+        current!!.type == "CLOUDY" -> "CLOUD"
+        else -> "SUN"
+    }
+    val photo = when (state) {
+        "RAIN", "STORM" -> "https://images.unsplash.com/photo-1519692933481-e162a57d6721?auto=format&fit=crop&w=1400&q=90"
+        "CLOUD" -> "https://images.unsplash.com/photo-1499346030926-9a72daac6c63?auto=format&fit=crop&w=1400&q=90"
+        "NIGHT" -> "https://images.unsplash.com/photo-1475274047050-1d0c0975c63e?auto=format&fit=crop&w=1400&q=90"
+        else -> "https://images.unsplash.com/photo-1470252649378-9c29740c9fa8?auto=format&fit=crop&w=1400&q=90"
+    }
+
+    MaterialTheme(colorScheme = darkColorScheme()) {
+        Box(Modifier.fillMaxSize().background(Color(0xFF06172B))) {
+            AsyncImage(model = photo, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x44000A18), Color(0x55000A18), Color(0xE6000918)))))
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().statusBarsPadding(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(13.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                item {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("☰", color = Color.White, fontSize = 27.sp)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("⌖  " + city, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                            Text(status, color = Color.White.copy(alpha = 0.75f), fontSize = 10.sp)
+                        }
+                        TextButton(onClick = { refreshLocation() }) { Text("⚙", color = Color.White, fontSize = 24.sp) }
+                    }
+                }
+                item {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                            Text(current?.let { it.temp.toString() + "°" } ?: "--°", color = Color.White, fontSize = 82.sp, fontWeight = FontWeight.Light)
+                            Text(current?.description ?: "جاري تحميل الطقس", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                            Text("محسوسة: " + (current?.let { it.feels.toString() + "°" } ?: "--"), color = Color.White.copy(alpha = 0.9f), fontSize = 16.sp)
+                        }
+                        Text(current?.let { weatherGlyph(it.type, it.daytime) } ?: "☀️", fontSize = 76.sp)
+                    }
+                }
+                item {
+                    GlassPanel {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+                            WeatherMetric("💧", "الرطوبة", (current?.humidity?.toString() ?: "--") + "%")
+                            WeatherMetric("🌬", "الرياح", (current?.windKph?.toString() ?: "--") + " كم/س")
+                            WeatherMetric("☀", "الأشعة فوق البنفسجية", current?.uv?.toString() ?: "--")
                         }
                     }
                 }
-                .addOnFailureListener {
-                    loading = false
-                    status = it.message ?: "تعذر الحصول على موقع GPS"
+                item { Text("◷  التوقعات القادمة", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                item {
+                    GlassPanel {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                            hourly.take(12).forEachIndexed { index, hour ->
+                                Column(Modifier.width(67.dp).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(if (index == 0) "الآن" else hour.time, color = Color.White, fontSize = 12.sp)
+                                    Text(weatherGlyph(hour.type, true), fontSize = 25.sp)
+                                    Text(hour.temp.toString() + "°", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                                    Text(hour.rain.toString() + "%", color = Color(0xFFBDE8FF), fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
                 }
-        } catch (_: SecurityException) {
-            loading = false
-            status = "تحقق من صلاحيات الموقع الدقيق"
-        }
-    }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { if (it.values.any { ok -> ok }) refresh() else status = "لم تمنح صلاحية الموقع" }
-    val mode = current?.let { sky(it.type, it.daytime) } ?: Sky.SUN
-    val palette = when (mode) { Sky.SUN -> listOf(Color(0xFF0D477D),Color(0xFF4AADD1),Color(0xFFF2B76C)); Sky.CLOUD -> listOf(Color(0xFF30485F),Color(0xFF718A9D),Color(0xFFB7C4CC)); Sky.RAIN -> listOf(Color(0xFF091B35),Color(0xFF244D72),Color(0xFF607B91)); Sky.STORM -> listOf(Color(0xFF070D1D),Color(0xFF28344E),Color(0xFF52627A)); Sky.NIGHT -> listOf(Color(0xFF03091D),Color(0xFF13284D),Color(0xFF34496A)) }
-    MaterialTheme(colorScheme = darkColorScheme()) {
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(palette))) {
-            Atmosphere(mode)
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(18.dp), horizontalAlignment = Alignment.End) {
-                Text("WEATHER PRO", color=Color.White.copy(0.7f), fontSize=12.sp, fontWeight=FontWeight.Bold)
-                Spacer(Modifier.height(22.dp)); Text("موقعي الحالي", color=Color.White.copy(0.85f), fontSize=17.sp)
-                Text("${current?.temp ?: "--"}°", color=Color.White, fontSize=88.sp, fontWeight=FontWeight.ExtraLight)
-                Text(current?.description ?: "الطقس السينمائي", color=Color.White, fontSize=23.sp, fontWeight=FontWeight.SemiBold)
-                Text("الحرارة المحسوسة ${current?.feels?.toString() ?: "--"}°", color=Color.White.copy(0.8f))
-                Spacer(Modifier.height(12.dp)); Text(status, color=Color.White.copy(0.7f), fontSize=11.sp)
-                Button(onClick={ val ok = ContextCompat.checkSelfPermission(activity,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(activity,Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED; if(ok) refresh() else permission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION)) }, colors=ButtonDefaults.buttonColors(containerColor=Color.White.copy(0.18f),contentColor=Color.White)) { Text(if(loading) "جارٍ التحديث…" else "تحديث الطقس") }
-                Spacer(Modifier.height(22.dp)); Panel { Text("توقعات الساعات",color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold); Spacer(Modifier.height(12.dp)); LazyRow(horizontalArrangement=Arrangement.spacedBy(18.dp)) { items(hourly.take(12)) { h -> Column(horizontalAlignment=Alignment.CenterHorizontally) { Text(h.time,color=Color.White.copy(0.8f),fontSize=11.sp); Text(glyph(h.type),fontSize=23.sp); Text("${h.temp}°",color=Color.White); Text("${h.rain}%",color=Color(0xFF9BD8FF),fontSize=11.sp) } } } }
-                Spacer(Modifier.height(12.dp)); Panel { Text("توقعات الأيام",color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold); daily.take(7).forEach { d -> Row(Modifier.fillMaxWidth().padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically) { Text("${d.rain}%",color=Color(0xFF9BD8FF),modifier=Modifier.weight(1f)); Text("${d.low}° / ${d.high}°",color=Color.White,modifier=Modifier.weight(1.4f)); Text(glyph(d.type),fontSize=20.sp,modifier=Modifier.weight(0.6f)); Text(d.date,color=Color.White,modifier=Modifier.weight(1.2f)) }; HorizontalDivider(color=Color.White.copy(0.12f)) } }
-                Spacer(Modifier.height(12.dp)); Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { Metric("الرطوبة","${current?.humidity ?: "--"}%",Modifier.weight(1f)); Metric("الرياح","${current?.windKph ?: "--"} كم/س",Modifier.weight(1f)); Metric("UV","${current?.uv ?: "--"}",Modifier.weight(1f)) }
-                Spacer(Modifier.height(8.dp)); Text("المصدر: Open-Meteo",color=Color.White.copy(0.5f),fontSize=10.sp)
+                item { Text("توقعات 10 أيام", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                item {
+                    GlassPanel {
+                        daily.take(10).forEach { day ->
+                            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(day.rain.toString() + "%", color = Color(0xFFBDE8FF), modifier = Modifier.weight(0.8f), fontSize = 13.sp)
+                                Text(day.low.toString() + "° / " + day.high + "°", color = Color.White, modifier = Modifier.weight(1.5f), textAlign = TextAlign.Center)
+                                Text(weatherGlyph(day.type, true), modifier = Modifier.weight(0.7f), textAlign = TextAlign.Center, fontSize = 22.sp)
+                                Text(day.date.takeLast(5), color = Color.White, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+                            }
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.16f))
+                        }
+                    }
+                }
+                item {
+                    Button(onClick = { refreshLocation() }, enabled = !loading, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF087CF0))) {
+                        Text(if (loading) "جارٍ التحديث…" else "⟳  تحديث الطقس", color = Color.White)
+                    }
+                    Text("البيانات محفوظة على جهازك • آخر تحديث: " + updated, color = Color.White.copy(alpha = 0.65f), fontSize = 10.sp, textAlign = TextAlign.Center)
+                }
             }
         }
     }
 }
-@Composable fun Panel(content:@Composable ColumnScope.()->Unit) { Column(Modifier.fillMaxWidth().background(Color.White.copy(0.13f),RoundedCornerShape(22.dp)).padding(15.dp),content=content) }
-@Composable fun Metric(label:String,value:String,modifier:Modifier) { Column(modifier.background(Color.White.copy(0.13f),RoundedCornerShape(16.dp)).padding(10.dp),horizontalAlignment=Alignment.CenterHorizontally) { Text(label,color=Color.White.copy(0.7f),fontSize=11.sp); Text(value,color=Color.White,fontWeight=FontWeight.Bold,fontSize=14.sp) } }
 
-@Composable fun Atmosphere(mode:Sky) {
-    val t= rememberInfiniteTransition(label="atmosphere")
-    val move by t.animateFloat(0f,1f,infiniteRepeatable(tween(18000,easing=LinearEasing)),label="cloudMove")
-    val glow by t.animateFloat(0.8f,1.12f,infiniteRepeatable(tween(2600),RepeatMode.Reverse),label="glow")
-    Canvas(Modifier.fillMaxSize()) {
-        val w=size.width; val h=size.height
-        if(mode==Sky.SUN) { drawCircle(Color(0xFFFFD77B).copy(0.22f),115f*glow,Offset(w*0.78f,h*0.19f)); drawCircle(Color(0xFFFFD36A).copy(0.9f),40f*glow,Offset(w*0.78f,h*0.19f)); for(i in 0..11){val a=i*Math.PI/6;drawLine(Color(0xFFFFE5A0).copy(0.55f),Offset(w*0.78f+cos(a).toFloat()*54,h*0.19f+sin(a).toFloat()*54),Offset(w*0.78f+cos(a).toFloat()*78,h*0.19f+sin(a).toFloat()*78),3f)} }
-        if(mode==Sky.NIGHT){ for(i in 0..65){val x=(i*97f)%w;val y=(i*173f)%(h*0.55f);val alpha=(0.25f+0.6f*abs(sin(move*6.28f+i))).toFloat();drawCircle(Color.White.copy(alpha),if(i%5==0)2.2f else 1.1f,Offset(x,y))};drawCircle(Color(0xFFFFE9B5),35f,Offset(w*0.78f,h*0.18f));drawCircle(Color(0xFF17294B),32f,Offset(w*0.80f,h*0.16f)) }
-        val n=if(mode==Sky.CLOUD||mode==Sky.RAIN||mode==Sky.STORM)6 else 3
-        repeat(n){i->val raw=move*w*(if(i%2==0)1 else -1)+i*w/n+w;val x=(raw%(w+180f))-90f;val y=h*(0.10f+(i%3)*0.075f);val col=if(mode==Sky.STORM)Color(0xFF29364B) else Color(0xFFEAF4FA);val a=if(mode==Sky.SUN)0.22f else 0.36f;drawCircle(col.copy(a),34f,Offset(x,y));drawCircle(col.copy(a),44f,Offset(x+34,y-12));drawCircle(col.copy(a),32f,Offset(x+70,y+3));drawRoundRect(col.copy(a),Offset(x-5,y),androidx.compose.ui.geometry.Size(82f,30f),androidx.compose.ui.geometry.CornerRadius(16f))}
-        if(mode==Sky.RAIN||mode==Sky.STORM){repeat(150){i->val x=(i*67f+move*190f)%w;val y=(i*113f+move*h*1.8f)%h;val len=if(i%4==0)22f else 12f;drawLine(Color(0xFFB9E6FF).copy(if(i%3==0)0.55f else 0.28f),Offset(x,y),Offset(x-5,y+len),if(i%4==0)2f else 1.1f)}}
-        if(mode==Sky.STORM && move>0.47f && move<0.485f) drawRect(Color.White.copy(0.28f))
+@Composable
+private fun GlassPanel(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+        .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.27f), Color(0x66202C3C), Color(0x88304050))))
+        .padding(horizontal = 14.dp, vertical = 13.dp), content = content)
+}
+
+@Composable
+private fun WeatherMetric(icon: String, title: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(icon, fontSize = 23.sp)
+        Text(title, color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp)
+        Text(value, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
     }
+}
+
+private fun weatherGlyph(type: String, day: Boolean): String = when {
+    !day -> "🌙"
+    type == "THUNDER" -> "⛈️"
+    type == "RAIN" -> "🌧️"
+    type == "CLOUDY" -> "☁️"
+    type == "SNOW" -> "❄️"
+    else -> "☀️"
 }
