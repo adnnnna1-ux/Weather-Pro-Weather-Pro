@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,10 +17,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -185,7 +194,8 @@ fun WeatherScreen(activity: ComponentActivity) {
     MaterialTheme(colorScheme = darkColorScheme()) {
         Box(Modifier.fillMaxSize().background(Color(0xFF06172B))) {
             AsyncImage(model = photo, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x44000A18), Color(0x55000A18), Color(0xE6000918)))))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x33000A18), Color(0x22000A18), Color(0xF0000918)))))
+            WeatherAtmosphere(state, Modifier.fillMaxSize())
             LazyColumn(
                 modifier = Modifier.fillMaxSize().statusBarsPadding(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 28.dp),
@@ -196,7 +206,7 @@ fun WeatherScreen(activity: ComponentActivity) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("☰", color = Color.White, fontSize = 27.sp)
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("⌖  " + city, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                            Text("⌖  " + city, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             Text(status, color = Color.White.copy(alpha = 0.75f), fontSize = 10.sp)
                         }
                         TextButton(onClick = { refreshLocation() }) { Text("⚙", color = Color.White, fontSize = 24.sp) }
@@ -205,8 +215,8 @@ fun WeatherScreen(activity: ComponentActivity) {
                 item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
-                            Text(current?.let { it.temp.toString() + "°" } ?: "--°", color = Color.White, fontSize = 82.sp, fontWeight = FontWeight.Light)
-                            Text(current?.description ?: "جاري تحميل الطقس", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                            Text(current?.let { it.temp.toString() + "°" } ?: "--°", color = Color.White, fontSize = 96.sp, fontWeight = FontWeight.ExtraLight)
+                            Text(current?.description ?: "جاري تحميل الطقس", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                             Text("محسوسة: " + (current?.let { it.feels.toString() + "°" } ?: "--"), color = Color.White.copy(alpha = 0.9f), fontSize = 16.sp)
                         }
                         Text(current?.let { weatherGlyph(it.type, it.daytime) } ?: "☀️", fontSize = 76.sp)
@@ -221,7 +231,7 @@ fun WeatherScreen(activity: ComponentActivity) {
                         }
                     }
                 }
-                item { Text("◷  التوقعات القادمة", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                item { Text("التوقعات خلال 24 ساعة  ·  ◷", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
                 item {
                     GlassPanel {
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
@@ -236,7 +246,7 @@ fun WeatherScreen(activity: ComponentActivity) {
                         }
                     }
                 }
-                item { Text("توقعات 10 أيام", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                item { Text("نظرة على الأيام القادمة  ·  10 أيام", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
                 item {
                     GlassPanel {
                         daily.take(10).forEach { day ->
@@ -263,9 +273,9 @@ fun WeatherScreen(activity: ComponentActivity) {
 
 @Composable
 private fun GlassPanel(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-        .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.27f), Color(0x66202C3C), Color(0x88304050))))
-        .padding(horizontal = 14.dp, vertical = 13.dp), content = content)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
+        .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.24f), Color(0x55202C3C), Color(0x99405060))))
+        .padding(horizontal = 16.dp, vertical = 16.dp), content = content)
 }
 
 @Composable
@@ -284,4 +294,59 @@ private fun weatherGlyph(type: String, day: Boolean): String = when {
     type == "CLOUDY" -> "☁️"
     type == "SNOW" -> "❄️"
     else -> "☀️"
+}
+
+@Composable
+private fun WeatherAtmosphere(state: String, modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "weather-atmosphere")
+    val drift by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(5200, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "particle-drift"
+    )
+    val pulse by transition.animateFloat(
+        initialValue = 0.82f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2400), RepeatMode.Reverse),
+        label = "sun-pulse"
+    )
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        when (state) {
+            "SUN" -> {
+                val center = Offset(w * 0.78f, h * 0.27f)
+                drawCircle(Color(0x22FFF0B0), radius = 118f * pulse, center = center)
+                drawCircle(Color(0x18FFF4C8), radius = 82f * pulse, center = center)
+            }
+            "NIGHT" -> {
+                for (i in 0..42) {
+                    val x = ((i * 83f) % w)
+                    val y = ((i * 137f) % (h * 0.58f))
+                    drawCircle(Color.White.copy(alpha = 0.18f + ((i % 4) * 0.07f)), radius = if (i % 5 == 0) 2.2f else 1.2f, center = Offset(x, y))
+                }
+                drawCircle(Color(0x22DDEBFF), radius = 62f * pulse, center = Offset(w * 0.78f, h * 0.22f))
+            }
+            "RAIN", "STORM" -> {
+                val count = if (state == "STORM") 105 else 72
+                for (i in 0 until count) {
+                    val x = ((i * 47f + drift * 90f) % (w + 40f)) - 20f
+                    val y = ((i * 91f + drift * h * 0.8f) % (h + 80f)) - 40f
+                    drawLine(
+                        color = Color(0x66C9E9FF),
+                        start = Offset(x, y),
+                        end = Offset(x - 7f, y + 24f),
+                        strokeWidth = if (state == "STORM") 1.7f else 1.2f,
+                        cap = StrokeCap.Round
+                    )
+                }
+                if (state == "STORM" && drift > 0.94f) drawRect(Color(0x22DCEEFF))
+            }
+            "CLOUD" -> {
+                val glow = 0.035f + pulse * 0.025f
+                drawRect(Color.White.copy(alpha = glow))
+            }
+        }
+    }
 }
